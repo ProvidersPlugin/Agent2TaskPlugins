@@ -1,6 +1,6 @@
 # Agent2TaskPlugins
 
-[简体中文](./README.zh-CN.md)
+**English** · [简体中文](./README.zh-CN.md) · [Writing a Task Plugin](./docs/writing-task-plugin.en.md)
 
 Open-source **Scheduled Task Plugins** for [Agent2API](https://github.com/aimod-cc/Agent2API).
 

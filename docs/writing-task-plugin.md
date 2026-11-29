@@ -1,0 +1,218 @@
+# 开发定时任务插件
+
+[English](./writing-task-plugin.en.md) · **简体中文**
+
+本指南介绍如何为 **Agent2API** 编写与打包**定时任务插件**（单文件 JavaScript 沙箱脚本或 `.zip` 分发包）。
+
+完整字段参考与进阶示例，也可参阅主仓库文档：[Agent2API 定时任务插件开发指南](https://github.com/aimod-cc/Agent2API/blob/main/docs/task-plugins.md)。
+
+---
+
+## 1. 运行模型与安全边界
+
+- **内置 QuickJS-NG 沙箱**：无需 Node.js、Python 或任何外部解释器，跨平台直接运行。
+- **严格隔离**：无文件系统、无子进程、无环境变量、无任意 TCP/UDP 套接字。单次执行内存上限 **32 MB**、栈上限 **512 KB**、超时 **1–300 秒**。
+- **网络与通知授权**：仅允许访问头部声明的 `permissions.domains` 域名（可声明 `["*"]` 以支持用户自填网址，仍受宿主安全检查），仅在 `permissions.notify: true` 时可发送通知。
+- **零前端开发**：在文件头 JSON 注释中声明表单字段、按钮和状态指标，Agent2API 在桌面端、网页端和移动端自动渲染原生表单；标有 `secret: true` 的字段使用 AES-256-GCM 加密存储，不会明文回传前端。
+- **文件体积上限**：单文件 `script.js` ≤ **256 KB**，图标 ≤ **512 KB**，打包后的 `.zip` ≤ **2 MB**。
+
+---
+
+## 2. 目录结构
+
+在本仓库中，每个插件放在 `plugins/<slug>/` 下：
+
+```text
+plugins/<slug>/
+├─ script.js       # 必需，包含头部元数据与 onAction / onSchedule 入口
+├─ icon.svg        # 可选，也支持 icon.png 或 icon.webp（建议 1:1 比例）
+└─ pack.json       # 可选；省略时 scripts/pack.mjs 会按 script.js 头部自动生成
+```
+
+可参考现成范例：[`plugins/newapi-login-checkin/script.js`](../plugins/newapi-login-checkin/script.js)。
+
+---
+
+## 3. 头部元数据声明
+
+在 `script.js` 顶部放置 `/* @agent2api-task-plugin { ... } */` JSON 块：
+
+```js
+/* @agent2api-task-plugin
+{
+  "id": "agent2api-task-my-checkin",
+  "name": "示例站点签到",
+  "version": "1.0.0",
+  "description": "定时登录并执行每日签到，记录余额与状态。",
+  "author": "your-name",
+  "homepage": "https://github.com/your-org/your-repo",
+  "category": "checkin",
+  "defaultCron": "15 8 * * *",
+  "timeoutSecs": 60,
+  "permissions": {
+    "domains": ["*"],
+    "notify": true
+  },
+  "fields": [
+    {
+      "key": "baseUrl",
+      "label": "站点地址",
+      "type": "text",
+      "required": true,
+      "placeholder": "https://example.com"
+    },
+    {
+      "key": "username",
+      "label": "账号",
+      "type": "text",
+      "required": true
+    },
+    {
+      "key": "password",
+      "label": "密码",
+      "type": "password",
+      "secret": true,
+      "required": true
+    },
+    {
+      "key": "notifyOnSuccess",
+      "label": "成功时推送通知",
+      "type": "switch",
+      "default": false
+    }
+  ],
+  "actions": [
+    {
+      "id": "verify",
+      "label": "立即验证登录",
+      "variant": "primary"
+    }
+  ],
+  "statusFields": [
+    { "key": "balance", "label": "当前余额" },
+    { "key": "lastCheckin", "label": "最近签到" }
+  ]
+}
+*/
+```
+
+### 支持的 8 种表单字段类型
+
+| `type` | 用途 | 常用附加属性 |
+| --- | --- | --- |
+| `text` | 单行文本 | `placeholder`, `default`, `required` |
+| `password` | 密码/密钥输入 | 务必同时设 `"secret": true` 启用加密存储 |
+| `textarea` | 多行文本（如 Cookie / JSON） | `placeholder`, `secret` |
+| `number` | 数值 | `min`, `max`, `step`, `default` |
+| `switch` | 开关 | `default` (`true` / `false`) |
+| `select` | 下拉单选 | `options: [{ "label": "...", "value": "..." }]` |
+| `segmented` | 分段单选按钮 | `options` |
+| `multiselect` | 多选标签 | `options`, `default: []` |
+
+所有字段均支持条件联动显示：`"when": { "key": "mode", "equals": "cookie" }`。
+
+---
+
+## 4. 脚本入口与沙箱 API
+
+脚本导出两个异步入口函数：`onAction(action, ctx)`（响应用户点击表单按钮）与 `onSchedule(ctx)`（响应定时触发或手动「立即运行」）。
+
+```js
+export async function onAction(action, ctx) {
+  if (action !== 'verify') {
+    return { level: 'warning', message: `未知操作：${action}` }
+  }
+  const baseUrl = String(ctx.form.baseUrl || '').replace(/\/+$/, '')
+  const res = await ctx.http.request({
+    method: 'POST',
+    url: `${baseUrl}/api/user/login`,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      username: ctx.form.username,
+      password: ctx.form.password,
+    }),
+  })
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(`登录失败（HTTP ${res.status}）`)
+  }
+  const cookie = (res.setCookies || []).map(c => c.split(';')[0]).join('; ')
+  await ctx.storage.set('session_cookie', cookie)
+  return {
+    level: 'success',
+    message: '登录验证成功，会话已保存',
+    status: { balance: '已就绪' },
+  }
+}
+
+export async function onSchedule(ctx) {
+  const baseUrl = String(ctx.form.baseUrl || '').replace(/\/+$/, '')
+  const cookie = await ctx.storage.get('session_cookie')
+  if (!cookie) {
+    throw new Error('尚未登录，请先点击「立即验证登录」')
+  }
+  const res = await ctx.http.request({
+    method: 'POST',
+    url: `${baseUrl}/api/user/checkin`,
+    headers: { Cookie: cookie },
+  })
+  const data = JSON.parse(res.body || '{}')
+  const msg = data.message || '签到完成'
+  if (ctx.form.notifyOnSuccess) {
+    await ctx.notify({ title: ctx.task.name, body: msg })
+  }
+  return {
+    level: 'success',
+    message: msg,
+    status: {
+      balance: String(data.balance ?? '-'),
+      lastCheckin: new Date().toISOString().slice(0, 10),
+    },
+  }
+}
+```
+
+### `ctx` 可用能力速查
+
+- `ctx.form`：用户填写的表单值（已自动解密 `secret` 字段）。
+- `ctx.task`：当前任务信息（`id`, `name`, `pluginId`, `cron`）。
+- `ctx.http.request({ method, url, headers, body, timeoutMs, followRedirects })`：返回 `{ status, headers, setCookies, body }`。
+- `ctx.storage.{get, set, delete, keys}()`：任务专属加密 KV 存储，用于保存会话 Cookie、Token 或上次执行游标。
+- `ctx.notify({ title, body, level })`：通过宿主配置的通知渠道发送提醒（需声明 `permissions.notify: true`）。
+- `ctx.crypto.{sha256, hmacSha256, md5, randomBytes, base64Encode, base64Decode}`：常用哈希与编码工具。
+- `ctx.sleep(ms)`：异步等待。
+- `ctx.log(msg)`：输出执行日志，便于在任务运行记录中排查。
+
+### 返回值字段
+
+| 字段 | 说明 |
+| --- | --- |
+| `message` | 展示在任务记录和提示框中的结果摘要 |
+| `level` | `"info"` / `"success"` / `"warning"` / `"error"` |
+| `status` | 键值对，对应 `statusFields` 中的 `key`，自动显示在任务卡片上 |
+| `qrText` | 可选；展示二维码（适合扫码登录场景） |
+| `imageDataUrl` | 可选；展示验证码图片或结果图（`data:image/...`） |
+| `patchForm` | 可选；回写更新部分表单字段（例如换发后的 Token） |
+
+---
+
+## 5. 校验、打包与导入
+
+使用 Node.js 20+ 运行仓库自带的校验与打包脚本：
+
+```bash
+# 仅检查头部 JSON、语法和体积上限
+node scripts/pack.mjs --check-only
+
+# 打包指定插件（输出 dist/{id}-{version}-task-script.zip 与 .sha256）
+node scripts/pack.mjs my-checkin
+```
+
+### 本地导入测试
+
+- **直接导入单文件**：打开 Agent2API → **定时任务 → 任务插件 → 导入脚本/包**，选择 `script.js`。
+- **导入 ZIP 包**：选择 `dist/*.zip`，或在 **插件 → 更多操作 → 从文件安装** 中直接拖入 `.zip`。
+
+### 分享与贡献
+
+- 你可以直接将单文件 `script.js` 或 `.zip` 分享给其他用户本地导入；
+- 也欢迎向本仓库提交 PR（放在 `plugins/<slug>/` 下），通过审核并合并后会进入官方定时任务插件目录。

@@ -1,6 +1,6 @@
 # Agent2TaskPlugins
 
-[English](./README.md)
+[English](./README.md) · **简体中文** · [开发定时任务插件](./docs/writing-task-plugin.md)
 
 [Agent2API](https://github.com/aimod-cc/Agent2API) 的开源 **定时任务类插件** 仓库。
 
