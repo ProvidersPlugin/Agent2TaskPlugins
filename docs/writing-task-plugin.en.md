@@ -128,3 +128,23 @@ node scripts/pack.mjs <plugin-dir>
 ```
 
 Test locally by importing either `script.js` or the built `.zip` via **Scheduled Tasks → Task Plugins → Import script / ZIP** (or drag the `.zip` into **Plugins → More actions → Install from file**).
+
+---
+
+## 6. Third-Party Publishing & Community Auto-Discovery
+
+You can also distribute scheduled task plugins independently without submitting a PR:
+
+1. **GitHub Topic Auto-Discovery (Recommended)**: Keep `pack.json` (`"category": "scheduled_task"`, `"target": "task-script"`) and `script.js` (or `plugin.js`) at the repository root with matching `id` and `version`, publish a formal GitHub Release (not Draft/Prerelease) attaching `*-task-script.zip` (≤ 2 MB, ≤ 128 entries), and add the GitHub topic **`agent2api-plugin`**. Standalone loose `.js` repositories without a release `.zip` remain local-import only.
+2. **Direct GitHub Install**: Users can paste `owner/repo` or the repo URL directly in Agent2API, inspect declared domains and notify permission, and confirm installation.
+3. **Custom Plugin Source (`schemaVersion: 2`)**: List `"category": "scheduled_task"` entries with asset `target: "task-script"` in your HTTPS catalog JSON (see [Plugin Development Overview](https://github.com/aimod-cc/Agent2API/blob/main/docs/plugin-development.md)).
+
+---
+
+## 7. Protocol & Distribution Changelog
+
+### After `3.6.2-beta.2`: Unified Third-Party Distribution Support
+
+- **What changed**: `#agent2api-plugin` community discovery, direct GitHub `owner/repo` installation, and `schemaVersion: 2` custom plugin sources now support `scheduled_task` plugins via `*-task-script.zip` release packages with two-step permission previews and source isolation.
+- **Effective from**: First Agent2API release after `3.6.2-beta.2` and the updated community catalog indexer (`community-plugins.json`).
+- **Compatibility & migration**: Fully backward-compatible with local `.js` / `.zip` imports. Existing single-file task authors joining community auto-discovery only need to keep root `pack.json` + matching script headers, release `*-task-script.zip`, and add topic `agent2api-plugin`.

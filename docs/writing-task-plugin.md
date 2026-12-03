@@ -216,3 +216,29 @@ node scripts/pack.mjs my-checkin
 
 - 你可以直接将单文件 `script.js` 或 `.zip` 分享给其他用户本地导入；
 - 也欢迎向本仓库提交 PR（放在 `plugins/<slug>/` 下），通过审核并合并后会进入官方定时任务插件目录。
+
+---
+
+## 6. 第三方独立发布与社区自动收录
+
+无需向官方仓库提 PR，也可以将定时任务插件作为独立开源仓库分发给用户：
+
+1. **GitHub Topic 自动收录（推荐）**
+   - 在 GitHub 公开（非归档）仓库根目录放置 `pack.json`（含 `"category": "scheduled_task"`、`"target": "task-script"`）和 `script.js`（或 `plugin.js`），确保两者 `id` 与 `version` 一致。
+   - 使用 `node scripts/pack.mjs <slug>`（或按同等结构）打成 `*-task-script.zip`（≤ 2 MB，≤ 128 个文件），发布正式 GitHub Release（非 Draft / Prerelease）。
+   - 为仓库添加 GitHub Topic：**`agent2api-plugin`**。官网巡检通过后自动进入社区插件目录。
+   - 注意：仅含零散 `.js` 单文件、未发布 `*-task-script.zip` 的仓库不参与社区自动收录，仅支持本地单文件导入。
+2. **GitHub 仓库直装**
+   - 用户可在软件内直接输入 `owner/repo` 或仓库 URL，主程序下载 Release ZIP 后展示声明的 **域名白名单** 与 **通知权限**，确认后安装。
+3. **自定义插件源（`schemaVersion: 2`）**
+   - 可将 `scheduled_task` 条目托管在公网 HTTPS JSON 清单中（格式见[主仓库总览文档](https://github.com/aimod-cc/Agent2API/blob/main/docs/plugin-development.md)），`asset.target`（或 `platforms[].target`）使用 `"task-script"` 指向 `*-task-script.zip`。
+
+---
+
+## 7. 协议与分发变更记录
+
+### 2026-12（3.6.2-beta.2 之后）：开放定时任务插件三方收录与自定义源
+
+- **变更内容**：统一使用 `#agent2api-plugin` 社区目录、GitHub 仓库直装和 `schemaVersion: 2` 自定义插件源全面支持定时任务插件（基于 `*-task-script.zip` 发布包），安装前均触发两步式权限确认并记录同源防劫持信息。
+- **生效版本**：主程序 `3.6.2-beta.2` 之后的发布版本及同步更新后的社区巡检服务。
+- **兼容性与迁移**：既有单文件 `.js` / `.zip` 导入与编辑器自建脚本完全兼容不受影响；如需加入社区自动收录或自定义源，只需在仓库根目录保留 `pack.json` + 头文件一致的脚本文件、打包并发布 `*-task-script.zip` 正式 Release、添加 `agent2api-plugin` Topic 即可。
