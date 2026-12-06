@@ -2,8 +2,8 @@
 {
   "id": "agent2api-task-newapi-login-checkin",
   "name": "New API 登录保活与签到",
-  "version": "1.0.0",
-  "description": "面向 New API / One API 类站点，支持可配置网址、账号与加密密码，自动维护登录会话、查询剩余额度并按计划执行保活或签到。",
+  "version": "1.0.1",
+  "description": "面向 New API / One API 类站点，支持退出重登领每日额度、自动兼容多路径签到、加密保存账号密码，并在每次运行后核对余额变化。",
   "defaultCron": "0 9 * * *",
   "defaultTimezone": "Asia/Shanghai",
   "defaultTimeout": 60,
@@ -39,10 +39,12 @@
       "key": "mode",
       "label": "定时执行模式",
       "type": "segmented",
-      "defaultValue": "login_keepalive",
+      "defaultValue": "login_and_checkin",
+      "description": "「自动签到」会先尝试签到接口，无签到接口时自动退出重登；仅靠退出重登领额度的站点可直接选「退出重登」",
       "options": [
-        { "value": "login_keepalive", "label": "登录保活 + 查额度" },
-        { "value": "login_and_checkin", "label": "登录 + 自动签到" }
+        { "value": "login_and_checkin", "label": "自动签到" },
+        { "value": "relogin_daily", "label": "退出重登" },
+        { "value": "login_keepalive", "label": "仅保活" }
       ]
     },
     {
@@ -58,11 +60,11 @@
     },
     {
       "key": "forceRelogin",
-      "label": "每次定时都重新登录",
+      "label": "每次定时都退出并重新登录",
       "type": "switch",
       "group": "advanced",
       "defaultValue": false,
-      "description": "开启后每次定时运行都会主动发起登录接口，适合需要通过登录动作保活或触发每日登录奖励的站点"
+      "description": "在「自动签到」或「仅保活」模式下强制每次先退出旧会话再重新登录；选择「退出重登」模式时默认已生效"
     },
     {
       "key": "loginPath",
@@ -71,6 +73,14 @@
       "group": "advanced",
       "defaultValue": "/api/user/login?turnstile=",
       "placeholder": "/api/user/login?turnstile="
+    },
+    {
+      "key": "logoutPath",
+      "label": "退出接口路径",
+      "type": "text",
+      "group": "advanced",
+      "defaultValue": "/api/user/logout",
+      "placeholder": "/api/user/logout"
     },
     {
       "key": "selfPath",
@@ -87,6 +97,7 @@
       "group": "advanced",
       "defaultValue": "/api/user/checkin",
       "placeholder": "/api/user/checkin",
+      "description": "保持默认时若返回 404，会自动尝试常见备用签到接口，均不可用时改走退出重登",
       "when": { "key": "mode", "equals": "login_and_checkin" }
     },
     {
@@ -102,30 +113,15 @@
     }
   ],
   "actions": [
-    {
-      "id": "test_login",
-      "label": "立即登录验证",
-      "variant": "default",
-      "placement": "footer"
-    },
-    {
-      "id": "check_status",
-      "label": "查询余额与状态",
-      "variant": "outline",
-      "placement": "footer"
-    },
-    {
-      "id": "run_checkin",
-      "label": "立即签到一次",
-      "variant": "outline",
-      "placement": "footer"
-    },
+    { "id": "test_login", "label": "立即登录验证", "variant": "default", "placement": "footer" },
+    { "id": "check_status", "label": "查询余额与状态", "variant": "outline", "placement": "footer" },
+    { "id": "run_checkin", "label": "立即签到一次", "variant": "outline", "placement": "footer" },
     {
       "id": "clear_session",
       "label": "清除登录态",
       "variant": "destructive",
       "placement": "footer",
-      "confirm": "确定清除当前任务缓存的 Cookie 和用户会话吗？"
+      "confirm": "确定退出并清除当前任务缓存的会话吗？"
     }
   ],
   "statusFields": [
@@ -137,12 +133,16 @@
 */
 
 const SESSION_KEY = 'newapi_session_v1';
+const DEFAULT_LOGIN_PATH = '/api/user/login?turnstile=';
+const DEFAULT_LOGOUT_PATH = '/api/user/logout';
+const DEFAULT_SELF_PATH = '/api/user/self';
+const DEFAULT_CHECKIN_PATH = '/api/user/checkin';
+const FALLBACK_CHECKIN_PATHS = ['/api/user/checkin', '/api/user/sign_in', '/api/user/check_in'];
+const BALANCE_RECHECK_DELAY_MS = 1500;
 
 function normalizeBaseUrl(raw) {
   const trimmed = String(raw || '').trim().replace(/\/+$/, '');
-  if (!trimmed) {
-    throw new Error('请先填写站点网址');
-  }
+  if (!trimmed) throw new Error('请先填写站点网址');
   if (!/^https?:\/\/[^/\s]+/i.test(trimmed)) {
     throw new Error('站点网址格式不正确，请以 https:// 或 http:// 开头');
   }
@@ -156,25 +156,59 @@ function joinUrl(baseUrl, pathPart) {
   return path.startsWith('/') ? `${baseUrl}${path}` : `${baseUrl}/${path}`;
 }
 
-function extractCookies(response) {
+function parseCookieHeader(cookieHeader) {
+  const map = new Map();
+  for (const part of String(cookieHeader || '').split(';')) {
+    const trimmed = part.trim();
+    const eqIdx = trimmed.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const name = trimmed.slice(0, eqIdx).trim();
+    const val = trimmed.slice(eqIdx + 1).trim();
+    if (name && val) map.set(name, val);
+  }
+  return map;
+}
+
+function serializeCookieMap(map) {
+  return Array.from(map.entries()).map(([k, v]) => `${k}=${v}`).join('; ');
+}
+
+function applySetCookies(baseCookie, response) {
   const list = Array.isArray(response.setCookies) && response.setCookies.length > 0
     ? response.setCookies
     : (response.headers && response.headers['set-cookie']
       ? [String(response.headers['set-cookie'])]
       : []);
 
-  const pairs = [];
-  const seen = new Set();
+  const map = parseCookieHeader(baseCookie);
+  let changed = false;
+
   for (const rawLine of list) {
-    const firstPart = String(rawLine || '').split(';', 1)[0].trim();
+    const segments = String(rawLine || '').split(';');
+    const firstPart = (segments[0] || '').trim();
     const eqIdx = firstPart.indexOf('=');
     if (eqIdx <= 0) continue;
     const name = firstPart.slice(0, eqIdx).trim();
-    if (!name || seen.has(name)) continue;
-    seen.add(name);
-    pairs.push(firstPart);
+    const val = firstPart.slice(eqIdx + 1).trim();
+    if (!name) continue;
+
+    const attrs = segments.slice(1).map((s) => s.trim().toLowerCase());
+    const expired = attrs.some((a) => a === 'max-age=0' || a.startsWith('max-age=-'));
+    if (!val || expired) {
+      if (map.delete(name)) changed = true;
+      continue;
+    }
+    if (map.get(name) !== val) {
+      map.set(name, val);
+      changed = true;
+    }
   }
-  return pairs.join('; ');
+
+  return { cookie: serializeCookieMap(map), changed };
+}
+
+function extractCookies(response) {
+  return applySetCookies('', response).cookie;
 }
 
 function parseJsonSafe(text) {
@@ -185,11 +219,50 @@ function parseJsonSafe(text) {
   }
 }
 
+function looksLikeHtml(text) {
+  const trimmed = String(text || '').trimStart();
+  return trimmed.startsWith('<');
+}
+
+function readQuotaNumber(user) {
+  if (!user || user.quota === undefined || user.quota === null) return null;
+  const num = Number(user.quota);
+  return Number.isFinite(num) ? num : null;
+}
+
 function formatQuota(rawQuota, quotaPerUnit) {
   const num = Number(rawQuota);
   if (!Number.isFinite(num)) return '—';
   const unit = Number(quotaPerUnit) > 0 ? Number(quotaPerUnit) : 500000;
   return `$${(num / unit).toFixed(2)}`;
+}
+
+function formatQuotaDelta(beforeQuota, afterQuota, quotaPerUnit) {
+  if (beforeQuota === null || afterQuota === null) {
+    return { hasDelta: false, rawDelta: 0, increased: false, label: '', compact: '' };
+  }
+  const unit = Number(quotaPerUnit) > 0 ? Number(quotaPerUnit) : 500000;
+  const rawDelta = afterQuota - beforeQuota;
+  const usdDelta = rawDelta / unit;
+  if (Math.abs(usdDelta) < 0.005) {
+    return { hasDelta: true, rawDelta, increased: false, label: '额度无变化', compact: '' };
+  }
+  const sign = usdDelta > 0 ? '+' : '-';
+  const absText = `$${Math.abs(usdDelta).toFixed(2)}`;
+  return {
+    hasDelta: true,
+    rawDelta,
+    increased: usdDelta > 0,
+    label: `本次额度 ${sign}${absText}`,
+    compact: `${sign}${absText}`,
+  };
+}
+
+function formatQuotaStatus(quotaText, deltaInfo) {
+  if (deltaInfo && deltaInfo.compact) {
+    return `${quotaText} (${deltaInfo.compact})`;
+  }
+  return quotaText;
 }
 
 function shortNow() {
@@ -207,11 +280,64 @@ async function readSession(ctx, baseUrl) {
   return parsed;
 }
 
-function buildAuthHeaders(session) {
+async function saveSession(ctx, session) {
+  await ctx.storage.set(SESSION_KEY, session);
+}
+
+function buildSiteHeaders(baseUrl, refererPath) {
   return {
+    Accept: 'application/json, text/plain, */*',
+    Origin: baseUrl,
+    Referer: joinUrl(baseUrl, refererPath || '/console'),
+  };
+}
+
+function buildAuthHeaders(baseUrl, session, refererPath) {
+  return {
+    ...buildSiteHeaders(baseUrl, refererPath),
     Cookie: session.cookie,
     'New-Api-User': String(session.userId),
   };
+}
+
+async function syncResponseCookies(ctx, session, response) {
+  const updated = applySetCookies(session.cookie, response);
+  if (updated.changed && updated.cookie) {
+    const nextSession = { ...session, cookie: updated.cookie, updatedAt: Date.now() };
+    await saveSession(ctx, nextSession);
+    return nextSession;
+  }
+  return session;
+}
+
+async function performLogout(ctx, existingSession) {
+  const baseUrl = normalizeBaseUrl(ctx.form.baseUrl);
+  const session = existingSession !== undefined ? existingSession : await readSession(ctx, baseUrl);
+  const logoutPath = String(ctx.form.logoutPath || DEFAULT_LOGOUT_PATH).trim();
+
+  if (session && logoutPath) {
+    const logoutUrl = joinUrl(baseUrl, logoutPath);
+    ctx.log('发起退出登录请求:', logoutUrl);
+    try {
+      let res = await ctx.http.get(logoutUrl, {
+        headers: buildAuthHeaders(baseUrl, session, '/console'),
+      });
+      if (res.status === 405) {
+        res = await ctx.http.post(logoutUrl, {}, {
+          headers: buildAuthHeaders(baseUrl, session, '/console'),
+        });
+      }
+      if (res.ok) {
+        ctx.log('已退出旧会话');
+      } else {
+        ctx.log(`退出旧会话返回 HTTP ${res.status}，继续清理本地登录态`);
+      }
+    } catch (err) {
+      ctx.log('退出旧会话请求异常，继续清理本地登录态:', err && err.message ? err.message : String(err));
+    }
+  }
+
+  await ctx.storage.delete(SESSION_KEY);
 }
 
 async function performLogin(ctx) {
@@ -221,18 +347,20 @@ async function performLogin(ctx) {
   if (!username) throw new Error('请先填写登录账号');
   if (!password) throw new Error('请先填写登录密码');
 
-  const loginUrl = joinUrl(baseUrl, ctx.form.loginPath || '/api/user/login?turnstile=');
+  const loginUrl = joinUrl(baseUrl, ctx.form.loginPath || DEFAULT_LOGIN_PATH);
   ctx.log('发起登录请求:', loginUrl);
 
   const res = await ctx.http.post(
     loginUrl,
     { username, password },
-    { headers: { Accept: 'application/json' } }
+    { headers: buildSiteHeaders(baseUrl, '/login') }
   );
 
   const data = parseJsonSafe(res.body);
   if (!res.ok || !data || !data.success || !data.data || !data.data.id) {
-    const reason = (data && data.message) ? String(data.message) : `HTTP ${res.status}`;
+    const reason = (data && data.message)
+      ? String(data.message)
+      : (looksLikeHtml(res.body) ? `站点返回网页内容（HTTP ${res.status}，可能被防火墙拦截）` : `HTTP ${res.status}`);
     throw new Error(`登录失败：${reason}`);
   }
 
@@ -250,75 +378,277 @@ async function performLogin(ctx) {
     updatedAt: Date.now(),
   };
 
-  await ctx.storage.set(SESSION_KEY, session);
+  await saveSession(ctx, session);
   ctx.log('登录成功，用户 ID:', session.userId, '用户名:', session.username);
   return { session, user };
 }
 
 async function fetchSelfProfile(ctx, session) {
   const baseUrl = normalizeBaseUrl(ctx.form.baseUrl);
-  const selfUrl = joinUrl(baseUrl, ctx.form.selfPath || '/api/user/self');
+  const selfUrl = joinUrl(baseUrl, ctx.form.selfPath || DEFAULT_SELF_PATH);
   const res = await ctx.http.get(selfUrl, {
-    headers: {
-      Accept: 'application/json',
-      ...buildAuthHeaders(session),
-    },
+    headers: buildAuthHeaders(baseUrl, session, '/console'),
   });
   const data = parseJsonSafe(res.body);
   if (res.status === 401 || res.status === 403 || !data || !data.success || !data.data) {
-    return { ok: false, status: res.status, message: (data && data.message) || `HTTP ${res.status}` };
+    const message = (data && data.message)
+      ? String(data.message)
+      : (looksLikeHtml(res.body) ? `站点返回网页内容（HTTP ${res.status}）` : `HTTP ${res.status}`);
+    return { ok: false, status: res.status, message, session };
   }
-  return { ok: true, user: data.data };
+  const nextSession = await syncResponseCookies(ctx, session, res);
+  return { ok: true, user: data.data, session: nextSession };
 }
 
-async function ensureValidSession(ctx, forceRelogin) {
-  const baseUrl = normalizeBaseUrl(ctx.form.baseUrl);
-  if (!forceRelogin) {
-    const cached = await readSession(ctx, baseUrl);
-    if (cached) {
-      const check = await fetchSelfProfile(ctx, cached);
-      if (check.ok) {
-        ctx.log('复用缓存会话有效，用户 ID:', cached.userId);
-        return { session: cached, user: check.user, relogged: false };
+async function fetchProfileWithRecheck(ctx, session, beforeQuota, fallbackUser) {
+  let activeSession = session;
+  let profile = await fetchSelfProfile(ctx, activeSession);
+  if (profile.ok) activeSession = profile.session;
+  let user = profile.ok ? profile.user : fallbackUser;
+  let afterQuota = readQuotaNumber(user);
+
+  const shouldRecheck = beforeQuota !== null && (
+    afterQuota === null ||
+    afterQuota === beforeQuota ||
+    (afterQuota === 0 && beforeQuota > 0)
+  );
+  if (shouldRecheck) {
+    await ctx.sleep(BALANCE_RECHECK_DELAY_MS);
+    const retry = await fetchSelfProfile(ctx, activeSession);
+    if (retry.ok) {
+      activeSession = retry.session;
+      const retryQuota = readQuotaNumber(retry.user);
+      if (retryQuota !== null) {
+        user = retry.user;
+        afterQuota = retryQuota;
       }
-      ctx.log('缓存会话已失效，准备自动重新登录:', check.message);
     }
   }
+
+  return { session: activeSession, user, afterQuota };
+}
+
+async function performLogoutAndLogin(ctx, existingSession, existingBeforeQuota) {
+  const baseUrl = normalizeBaseUrl(ctx.form.baseUrl);
+  const quotaUnit = ctx.form.quotaPerUnit || 500000;
+  const cached = existingSession !== undefined ? existingSession : await readSession(ctx, baseUrl);
+  let beforeQuota = existingBeforeQuota !== undefined ? existingBeforeQuota : null;
+
+  if (cached && beforeQuota === null) {
+    const preCheck = await fetchSelfProfile(ctx, cached);
+    if (preCheck.ok) {
+      beforeQuota = readQuotaNumber(preCheck.user);
+      if (beforeQuota !== null) {
+        ctx.log('重登前剩余额度:', formatQuota(beforeQuota, quotaUnit));
+      }
+    }
+  }
+
+  await performLogout(ctx, cached);
   const fresh = await performLogin(ctx);
-  const profile = await fetchSelfProfile(ctx, fresh.session);
+  const checked = await fetchProfileWithRecheck(ctx, fresh.session, beforeQuota, fresh.user);
   return {
-    session: fresh.session,
-    user: profile.ok ? profile.user : fresh.user,
+    session: checked.session,
+    user: checked.user,
+    beforeQuota,
+    afterQuota: checked.afterQuota,
     relogged: true,
   };
 }
 
-async function executeCheckin(ctx, session) {
+async function ensureValidSession(ctx, forceRelogin) {
   const baseUrl = normalizeBaseUrl(ctx.form.baseUrl);
-  const checkinUrl = joinUrl(baseUrl, ctx.form.checkinPath || '/api/user/checkin');
+  const cached = await readSession(ctx, baseUrl);
+
+  if (forceRelogin) {
+    return await performLogoutAndLogin(ctx, cached, null);
+  }
+
+  if (cached) {
+    const check = await fetchSelfProfile(ctx, cached);
+    if (check.ok) {
+      const currentQuota = readQuotaNumber(check.user);
+      ctx.log('复用缓存会话有效，用户 ID:', check.session.userId);
+      return {
+        session: check.session,
+        user: check.user,
+        beforeQuota: currentQuota,
+        afterQuota: currentQuota,
+        relogged: false,
+      };
+    }
+    ctx.log('缓存会话已失效，准备重新登录:', check.message);
+  }
+
+  return await performLogoutAndLogin(ctx, null, null);
+}
+
+function buildCheckinCandidates(configuredPath) {
+  const trimmed = String(configuredPath || '').trim();
+  if (!trimmed || trimmed === DEFAULT_CHECKIN_PATH) {
+    return [...FALLBACK_CHECKIN_PATHS];
+  }
+  return [trimmed];
+}
+
+async function requestCheckinPath(ctx, baseUrl, session, pathPart) {
+  const checkinUrl = joinUrl(baseUrl, pathPart);
   ctx.log('请求签到接口:', checkinUrl);
 
   const res = await ctx.http.post(checkinUrl, {}, {
-    headers: {
-      Accept: 'application/json',
-      ...buildAuthHeaders(session),
-    },
+    headers: buildAuthHeaders(baseUrl, session, '/console'),
   });
   const data = parseJsonSafe(res.body);
-  if (res.status === 404) {
-    return { supported: false, message: '该站点未开放此签到接口（HTTP 404），已保持登录保活' };
+
+  if (res.status === 404 || res.status === 405) {
+    return { notFound: true, status: res.status, path: pathPart };
+  }
+  if (res.status === 401 || res.status === 403) {
+    const msg = (data && data.message) ? String(data.message) : `HTTP ${res.status}`;
+    return { notFound: false, supported: true, ok: false, unauthorized: true, path: pathPart, message: msg };
   }
   if (!res.ok) {
-    const msg = (data && data.message) ? String(data.message) : `HTTP ${res.status}`;
-    return { supported: true, ok: false, unauthorized: res.status === 401 || res.status === 403, message: msg };
+    const msg = (data && data.message)
+      ? String(data.message)
+      : (looksLikeHtml(res.body) ? `站点返回网页内容（HTTP ${res.status}）` : `HTTP ${res.status}`);
+    return { notFound: false, supported: true, ok: false, unauthorized: false, path: pathPart, message: msg };
   }
-  if (data && data.success === false) {
+  if (!data || typeof data !== 'object') {
+    const trimmedBody = String(res.body || '').trim();
+    if (looksLikeHtml(trimmedBody)) {
+      return { notFound: true, status: res.status, path: pathPart, reason: '返回网页而非接口数据' };
+    }
+    if (trimmedBody) {
+      return {
+        notFound: false,
+        supported: true,
+        ok: false,
+        unauthorized: false,
+        path: pathPart,
+        message: '签到接口返回了非 JSON 响应，可能被站点拦截或路径配置有误',
+      };
+    }
+    return { notFound: false, supported: true, ok: true, already: false, path: pathPart, message: '签到成功' };
+  }
+  if (data.success === false) {
     const msg = String(data.message || '签到未成功');
-    const already = /已签到|already|重复|signed/i.test(msg);
-    return { supported: true, ok: already, already, message: msg };
+    const already = /已签到|already|重复|signed|今日已/i.test(msg);
+    return { notFound: false, supported: true, ok: already, already, path: pathPart, message: msg };
   }
-  const msg = (data && data.message) ? String(data.message) : '签到成功';
-  return { supported: true, ok: true, already: false, message: msg };
+
+  const nextSession = await syncResponseCookies(ctx, session, res);
+  const msg = data.message ? String(data.message) : '签到成功';
+  return { notFound: false, supported: true, ok: true, already: false, path: pathPart, message: msg, session: nextSession };
+}
+
+async function executeCheckin(ctx, session) {
+  const baseUrl = normalizeBaseUrl(ctx.form.baseUrl);
+  const candidates = buildCheckinCandidates(ctx.form.checkinPath);
+  const tried = [];
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const pathPart = candidates[i];
+    tried.push(pathPart);
+    const attempt = await requestCheckinPath(ctx, baseUrl, session, pathPart);
+    if (!attempt.notFound) {
+      return attempt;
+    }
+    const detail = attempt.reason ? attempt.reason : `HTTP ${attempt.status}`;
+    if (i < candidates.length - 1) {
+      ctx.log(`接口 ${pathPart} 不可用（${detail}），尝试备用签到路径`);
+    } else {
+      ctx.log(`接口 ${pathPart} 不可用（${detail}）`);
+    }
+  }
+
+  return {
+    supported: false,
+    tried,
+    message: '未检测到独立签到接口',
+  };
+}
+
+function buildReloginFlowResult(session, user, beforeQuota, afterQuota, quotaUnit, prefix) {
+  const deltaInfo = formatQuotaDelta(beforeQuota, afterQuota, quotaUnit);
+  const deltaPart = deltaInfo.label ? `（${deltaInfo.label}）` : '';
+  return {
+    session,
+    user,
+    deltaInfo,
+    shortTag: deltaInfo.increased ? `重登 ${deltaInfo.compact}` : '退出重登完成',
+    summaryText: `${prefix}${deltaPart}`,
+  };
+}
+
+async function runCheckinOrReloginFlow(ctx, forceRelogin) {
+  const quotaUnit = ctx.form.quotaPerUnit || 500000;
+  let { session, user, beforeQuota, relogged } = await ensureValidSession(ctx, forceRelogin);
+
+  let result = await executeCheckin(ctx, session);
+  if (result.unauthorized) {
+    ctx.log('签到接口提示登录态失效，准备退出并重新登录后重试');
+    const refreshed = await performLogoutAndLogin(ctx, session, beforeQuota);
+    session = refreshed.session;
+    user = refreshed.user;
+    relogged = true;
+    result = await executeCheckin(ctx, session);
+  }
+  if (result.session) session = result.session;
+
+  if (!result.supported) {
+    if (!relogged) {
+      ctx.log('该站点未开放独立签到接口，自动改走「退出并重新登录」以触发登录奖励');
+      const relogResult = await performLogoutAndLogin(ctx, session, beforeQuota);
+      return buildReloginFlowResult(
+        relogResult.session,
+        relogResult.user,
+        relogResult.beforeQuota,
+        relogResult.afterQuota,
+        quotaUnit,
+        '未检测到独立签到接口，已自动退出并重新登录'
+      );
+    }
+
+    const checked = await fetchProfileWithRecheck(ctx, session, beforeQuota, user);
+    return buildReloginFlowResult(
+      checked.session,
+      checked.user,
+      beforeQuota,
+      checked.afterQuota,
+      quotaUnit,
+      '未检测到独立签到接口，已完成退出并重新登录'
+    );
+  }
+
+  if (!result.ok) {
+    throw new Error(`签到失败：${result.message}`);
+  }
+
+  const checked = await fetchProfileWithRecheck(ctx, session, beforeQuota, user);
+  const deltaInfo = formatQuotaDelta(beforeQuota, checked.afterQuota, quotaUnit);
+  const deltaPart = deltaInfo.label ? `（${deltaInfo.label}）` : '';
+  return {
+    session: checked.session,
+    user: checked.user,
+    deltaInfo,
+    shortTag: deltaInfo.increased
+      ? `签到 ${deltaInfo.compact}`
+      : (result.already ? '今日已签' : '签到成功'),
+    summaryText: `${result.message}${deltaPart}`,
+  };
+}
+
+async function runDailyReloginFlow(ctx) {
+  const quotaUnit = ctx.form.quotaPerUnit || 500000;
+  const relogResult = await performLogoutAndLogin(ctx);
+  return buildReloginFlowResult(
+    relogResult.session,
+    relogResult.user,
+    relogResult.beforeQuota,
+    relogResult.afterQuota,
+    quotaUnit,
+    '已退出并重新登录'
+  );
 }
 
 async function maybeNotify(ctx, isError, title, body) {
@@ -336,11 +666,11 @@ export async function onAction(action, ctx) {
   const quotaUnit = ctx.form.quotaPerUnit || 500000;
 
   if (action === 'clear_session') {
-    await ctx.storage.delete(SESSION_KEY);
-    ctx.log('已清空缓存登录态');
+    await performLogout(ctx);
+    ctx.log('已退出并清空缓存登录态');
     return {
       level: 'info',
-      message: '已清除缓存的会话 Cookie 与用户 ID',
+      message: '已退出并清除缓存的会话 Cookie 与用户 ID',
       status: {
         account: '未登录',
         quota: '—',
@@ -350,17 +680,16 @@ export async function onAction(action, ctx) {
   }
 
   if (action === 'test_login') {
-    const { session, user } = await performLogin(ctx);
-    const profile = await fetchSelfProfile(ctx, session);
-    const finalUser = profile.ok ? profile.user : user;
-    const quotaText = formatQuota(finalUser && finalUser.quota, quotaUnit);
+    const flow = await runDailyReloginFlow(ctx);
+    const quotaText = formatQuota(flow.user && flow.user.quota, quotaUnit);
+    const deltaPart = flow.deltaInfo.label ? `，${flow.deltaInfo.label}` : '';
     return {
       level: 'success',
-      message: `登录成功！用户 ${session.username}（ID: ${session.userId}），剩余额度 ${quotaText}`,
+      message: `登录成功！用户 ${flow.session.username}（ID: ${flow.session.userId}）${deltaPart}，剩余额度 ${quotaText}`,
       status: {
-        account: `已登录 · ID ${session.userId}`,
-        quota: quotaText,
-        lastResult: `登录验证通过 · ${shortNow()}`,
+        account: `已登录 · ID ${flow.session.userId}`,
+        quota: formatQuotaStatus(quotaText, flow.deltaInfo),
+        lastResult: `${flow.deltaInfo.increased ? `重登 ${flow.deltaInfo.compact}` : '登录验证通过'} · ${shortNow()}`,
       },
     };
   }
@@ -381,38 +710,20 @@ export async function onAction(action, ctx) {
   }
 
   if (action === 'run_checkin') {
-    let { session, user } = await ensureValidSession(ctx, false);
-    let result = await executeCheckin(ctx, session);
-    if (result.unauthorized) {
-      const fresh = await performLogin(ctx);
-      session = fresh.session;
-      result = await executeCheckin(ctx, session);
-    }
-    const profile = await fetchSelfProfile(ctx, session);
-    if (profile.ok) user = profile.user;
-    const quotaText = formatQuota(user && user.quota, quotaUnit);
+    const mode = String(ctx.form.mode || 'login_and_checkin');
+    const forceRelogin = Boolean(ctx.form.forceRelogin);
+    const flow = mode === 'relogin_daily'
+      ? await runDailyReloginFlow(ctx)
+      : await runCheckinOrReloginFlow(ctx, forceRelogin);
 
-    if (!result.supported) {
-      return {
-        level: 'warning',
-        message: result.message,
-        status: {
-          account: `已登录 · ID ${session.userId}`,
-          quota: quotaText,
-          lastResult: `仅保活 · ${shortNow()}`,
-        },
-      };
-    }
-    if (!result.ok) {
-      throw new Error(`签到失败：${result.message}`);
-    }
+    const quotaText = formatQuota(flow.user && flow.user.quota, quotaUnit);
     return {
       level: 'success',
-      message: `${result.message}（剩余额度 ${quotaText}）`,
+      message: `${flow.summaryText}（剩余额度 ${quotaText}）`,
       status: {
-        account: `已登录 · ID ${session.userId}`,
-        quota: quotaText,
-        lastResult: `${result.already ? '今日已签' : '签到成功'} · ${shortNow()}`,
+        account: `已登录 · ID ${flow.session.userId}`,
+        quota: formatQuotaStatus(quotaText, flow.deltaInfo),
+        lastResult: `${flow.shortTag} · ${shortNow()}`,
       },
     };
   }
@@ -422,47 +733,47 @@ export async function onAction(action, ctx) {
 
 export async function onSchedule(ctx) {
   const taskName = ctx.task.name || 'New API 定时任务';
-  const mode = String(ctx.form.mode || 'login_keepalive');
+  const mode = String(ctx.form.mode || 'login_and_checkin');
   const forceRelogin = Boolean(ctx.form.forceRelogin);
   const quotaUnit = ctx.form.quotaPerUnit || 500000;
 
   try {
-    let { session, user, relogged } = await ensureValidSession(ctx, forceRelogin);
-    let summaryText = relogged ? '已重新登录并确认会话有效' : '会话有效，保活成功';
-    let shortTag = '保活成功';
-
-    if (mode === 'login_and_checkin') {
-      let result = await executeCheckin(ctx, session);
-      if (result.unauthorized) {
-        const fresh = await performLogin(ctx);
-        session = fresh.session;
-        result = await executeCheckin(ctx, session);
-      }
-      if (!result.supported) {
-        summaryText = result.message;
-        shortTag = '保活成功';
-      } else if (!result.ok) {
-        throw new Error(`签到失败：${result.message}`);
-      } else {
-        summaryText = result.message;
-        shortTag = result.already ? '今日已签' : '签到成功';
-      }
-      const profile = await fetchSelfProfile(ctx, session);
-      if (profile.ok) user = profile.user;
+    let flow;
+    if (mode === 'relogin_daily') {
+      flow = await runDailyReloginFlow(ctx);
+    } else if (mode === 'login_and_checkin') {
+      flow = await runCheckinOrReloginFlow(ctx, forceRelogin);
+    } else {
+      const state = await ensureValidSession(ctx, forceRelogin);
+      const deltaInfo = state.relogged
+        ? formatQuotaDelta(state.beforeQuota, state.afterQuota, quotaUnit)
+        : { hasDelta: false, rawDelta: 0, increased: false, label: '', compact: '' };
+      const deltaPart = deltaInfo.label ? `（${deltaInfo.label}）` : '';
+      flow = {
+        session: state.session,
+        user: state.user,
+        deltaInfo,
+        shortTag: state.relogged
+          ? (deltaInfo.increased ? `重登 ${deltaInfo.compact}` : '退出重登完成')
+          : '保活成功',
+        summaryText: state.relogged
+          ? `已退出并重新登录${deltaPart}`
+          : '会话有效，保活成功',
+      };
     }
 
-    const quotaText = formatQuota(user && user.quota, quotaUnit);
-    const fullMessage = `${summaryText}｜用户 ${session.username}（ID: ${session.userId}）｜剩余额度 ${quotaText}`;
+    const quotaText = formatQuota(flow.user && flow.user.quota, quotaUnit);
+    const fullMessage = `${flow.summaryText}｜用户 ${flow.session.username}（ID: ${flow.session.userId}）｜剩余额度 ${quotaText}`;
     ctx.log(fullMessage);
-    await maybeNotify(ctx, false, `${taskName} · ${shortTag}`, fullMessage);
+    await maybeNotify(ctx, false, `${taskName} · ${flow.shortTag}`, fullMessage);
 
     return {
       level: 'success',
       message: fullMessage,
       status: {
-        account: `已登录 · ID ${session.userId}`,
-        quota: quotaText,
-        lastResult: `${shortTag} · ${shortNow()}`,
+        account: `已登录 · ID ${flow.session.userId}`,
+        quota: formatQuotaStatus(quotaText, flow.deltaInfo),
+        lastResult: `${flow.shortTag} · ${shortNow()}`,
       },
     };
   } catch (err) {
