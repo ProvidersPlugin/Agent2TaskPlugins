@@ -1,0 +1,10 @@
+{
+  "id": "agent2api-task-ai-status-watch",
+  "name": "AI 厂商官方状态监控",
+  "version": "1.0.0",
+  "category": "scheduled_task",
+  "target": "task-script",
+  "entry": "script.js",
+  "description": "定时巡检 OpenAI、Claude、DeepSeek、Google Gemini、OpenRouter、GitHub 等主流 AI 平台官方状态页，出现故障、异常升级或恢复正常时推送精准通知。",
+  "homepage": "https://github.com/ProvidersPlugin/Agent2TaskPlugins"
+}
