@@ -11,6 +11,8 @@
 | 插件名称 | 插件标识 | 功能说明 | 插件文件 |
 | --- | --- | --- | --- |
 | New API 登录保活与签到 | `agent2api-task-newapi-login-checkin` | 支持自由配置站点网址、账号与加密密码，适用于 New API / One API 类站点，自动维护登录会话、查询剩余额度并定时执行保活或签到 | [`plugins/newapi-login-checkin/script.js`](./plugins/newapi-login-checkin/script.js) |
+| AI 厂商官方状态监控 | `agent2api-task-ai-status-watch` | 免登录定时巡检 OpenAI、Claude、DeepSeek、Google Gemini、OpenRouter、GitHub、Kimi、Cursor/xAI、Mistral、Groq、Perplexity、Windsurf、Cohere、Fireworks、ElevenLabs、Cloudflare 共 16 家官方状态页，故障/升级/恢复精准推送 | [`plugins/ai-status-watch/script.js`](./plugins/ai-status-watch/script.js) |
+| Supabase 免费项目保活 | `agent2api-task-supabase-keepalive` | 通过数据表只读查询（GET/HEAD）、RPC 调用或 REST/Auth 轻量探活防止 Supabase 免费项目 7 天无活动休眠，兼容新旧 API 密钥，支持疑似暂停识别与保活统计 | [`plugins/supabase-keepalive/script.js`](./plugins/supabase-keepalive/script.js) |
 
 ## 快速导入使用
 

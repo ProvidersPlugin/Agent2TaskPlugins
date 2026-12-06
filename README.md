@@ -11,6 +11,8 @@ Every plugin in this repository is a sandboxed single-file JavaScript plugin (`/
 | Plugin | ID | Description | Entry |
 | --- | --- | --- | --- |
 | New API Login Keep-Alive & Check-In | `agent2api-task-newapi-login-checkin` | Configurable URL, account, and encrypted password for New API / One API compatible sites; maintains login sessions, queries remaining quota, and supports scheduled keep-alive or check-in. | [`plugins/newapi-login-checkin/script.js`](./plugins/newapi-login-checkin/script.js) |
+| AI Provider Status Watch | `agent2api-task-ai-status-watch` | Monitors 16 official public status pages (OpenAI, Anthropic/Claude, DeepSeek, Google Cloud/Gemini, OpenRouter, GitHub, Moonshot/Kimi, Cursor/xAI, Mistral AI, Groq, Perplexity, Windsurf, Cohere, Fireworks AI, ElevenLabs, Cloudflare) and notifies on outages, escalations, or recoveries. | [`plugins/ai-status-watch/script.js`](./plugins/ai-status-watch/script.js) |
+| Supabase Free Project Keep-Alive | `agent2api-task-supabase-keepalive` | Keeps Supabase free-tier projects active before the 7-day inactivity pause via table read (`GET`/`HEAD`), RPC invocation, or REST/Auth health checks; supports both new `sb_publishable_`/`sb_secret_` and legacy JWT keys with pause detection and run stats. | [`plugins/supabase-keepalive/script.js`](./plugins/supabase-keepalive/script.js) |
 
 ## Quick Import
 
