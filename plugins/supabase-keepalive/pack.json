@@ -1,0 +1,10 @@
+{
+  "id": "agent2api-task-supabase-keepalive",
+  "name": "Supabase 免费项目保活",
+  "version": "1.0.0",
+  "category": "scheduled_task",
+  "target": "task-script",
+  "entry": "script.js",
+  "description": "定时向 Supabase 免费层项目发起数据库读取、RPC 调用或接口探活，防止因连续 7 天无活动被自动暂停休眠。",
+  "homepage": "https://github.com/ProvidersPlugin/Agent2TaskPlugins"
+}

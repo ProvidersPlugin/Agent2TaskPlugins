@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="sb-bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#13261F"/>
+      <stop offset="100%" stop-color="#0B1612"/>
+    </linearGradient>
+    <linearGradient id="sb-bolt-top" x1="28" y1="12" x2="48" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4BE39E"/>
+      <stop offset="100%" stop-color="#24B47E"/>
+    </linearGradient>
+    <linearGradient id="sb-bolt-bottom" x1="20" y1="28" x2="46" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3ECF8E"/>
+      <stop offset="100%" stop-color="#1D8A5E"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#sb-bg)" stroke="#24B47E" stroke-opacity="0.35" stroke-width="2"/>
+  <path d="M35.4 51.6c-1.2 1.5-3.6.7-3.6-1.2V34.5h15.1c2 0 3.1 2.3 1.9 3.9L35.4 51.6z" fill="url(#sb-bolt-bottom)"/>
+  <path d="M28.6 12.4c1.2-1.5 3.6-.7 3.6 1.2v15.9H17.1c-2 0-3.1-2.3-1.9-3.9L28.6 12.4z" fill="url(#sb-bolt-top)"/>
+  <circle cx="49" cy="15" r="4.5" fill="#3ECF8E"/>
+  <circle cx="49" cy="15" r="7.5" stroke="#3ECF8E" stroke-opacity="0.35" stroke-width="1.6"/>
+</svg>
