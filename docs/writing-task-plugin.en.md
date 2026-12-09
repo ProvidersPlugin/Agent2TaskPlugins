@@ -12,7 +12,7 @@ For complete field references and advanced patterns, also see [Agent2API Schedul
 
 - **Embedded QuickJS-NG sandbox**: Runs natively across platforms with no external Node.js or Python runtime required.
 - **Strict isolation**: Zero filesystem, process, environment variable, or raw socket access. Limits: **32 MB** memory, **512 KB** stack, **1–300 s** execution timeout.
-- **Permissions**: Network requests are limited to `permissions.domains` (use `["*"]` if users configure arbitrary URLs). Notifications require `permissions.notify: true`.
+- **Permissions**: Network requests are limited to `permissions.domains` (use `["*"]` if users configure arbitrary URLs). Notifications require `permissions.notify: true`. Interactive CAPTCHA prompts require declaring `permissions.captcha: true` (disabled unless declared; users can toggle it off anytime on the plugin card).
 - **Zero UI boilerplate**: Declare fields, action buttons, and status badges in the header JSON block; Agent2API renders native UI across desktop, web, and mobile. Fields with `"secret": true` are encrypted with AES-256-GCM.
 - **Size limits**: `script.js` ≤ **256 KB**, optional icon ≤ **512 KB**, packaged `.zip` ≤ **2 MB**.
 
@@ -111,7 +111,7 @@ export async function onSchedule(ctx) {
 }
 ```
 
-Available on `ctx`: `form`, `task`, `http.request(...)`, `storage.{get,set,delete,keys}`, `notify(...)`, `crypto.{sha256,hmacSha256,md5,randomBytes,base64Encode,base64Decode}`, `sleep(ms)`, and `log(msg)`.
+Available on `ctx`: `form`, `task`, `http.request(...)`, `storage.{get,set,delete,keys}`, `notify(...)`, `captcha.solve(options)` (supports `engine: "aliyun"` V2/V3, `"geetest"`, and `"alicom4"` when `permissions.captcha: true` is declared and allowed), `crypto.{sha256,hmacSha256,md5,randomBytes,base64Encode,base64Decode}`, `sleep(ms)`, and `log(msg)`.
 
 Return object fields: `message`, `level` (`info` | `success` | `warning` | `error`), `status`, `qrText`, `imageDataUrl`, and `patchForm`.
 
@@ -142,6 +142,12 @@ You can also distribute scheduled task plugins independently without submitting 
 ---
 
 ## 7. Protocol & Distribution Changelog
+
+### After `3.6.6` — Interactive CAPTCHA Channel (`permissions.captcha` & `ctx.captcha.solve`)
+
+- **What changed**: Added optional `"captcha": true` under header `permissions` (default `false`) and `await ctx.captcha.solve(options)` in the QuickJS-NG sandbox, allowing scripts to prompt users on desktop, web, or mobile to solve Aliyun (V2/V3), Geetest, or Alicom4 CAPTCHAs. Disabled unless declared; users can toggle the permission on/off per plugin at any time.
+- **Effective from**: First Agent2API host release after `3.6.6`.
+- **Compatibility & migration**: 100% backward-compatible for existing task scripts without `permissions.captcha`. Scripts invoking `ctx.captcha.solve` require upgrading the Agent2API host beyond `3.6.6`.
 
 ### After `3.6.2-beta.2`: Unified Third-Party Distribution Support
 

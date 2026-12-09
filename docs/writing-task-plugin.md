@@ -12,7 +12,7 @@
 
 - **内置 QuickJS-NG 沙箱**：无需 Node.js、Python 或任何外部解释器，跨平台直接运行。
 - **严格隔离**：无文件系统、无子进程、无环境变量、无任意 TCP/UDP 套接字。单次执行内存上限 **32 MB**、栈上限 **512 KB**、超时 **1–300 秒**。
-- **网络与通知授权**：仅允许访问头部声明的 `permissions.domains` 域名（可声明 `["*"]` 以支持用户自填网址，仍受宿主安全检查），仅在 `permissions.notify: true` 时可发送通知。
+- **网络、通知与人机验证授权**：仅允许访问头部声明的 `permissions.domains` 域名（可声明 `["*"]` 以支持用户自填网址，仍受宿主安全检查）；仅在 `permissions.notify: true` 时可发送通知；仅在声明 `permissions.captcha: true` 且用户未在插件卡片关闭时可唤起交互式人机验证弹窗。
 - **零前端开发**：在文件头 JSON 注释中声明表单字段、按钮和状态指标，Agent2API 在桌面端、网页端和移动端自动渲染原生表单；标有 `secret: true` 的字段使用 AES-256-GCM 加密存储，不会明文回传前端。
 - **文件体积上限**：单文件 `script.js` ≤ **256 KB**，图标 ≤ **512 KB**，打包后的 `.zip` ≤ **2 MB**。
 
@@ -178,6 +178,7 @@ export async function onSchedule(ctx) {
 - `ctx.http.request({ method, url, headers, body, timeoutMs, followRedirects })`：返回 `{ status, headers, setCookies, body }`。
 - `ctx.storage.{get, set, delete, keys}()`：任务专属加密 KV 存储，用于保存会话 Cookie、Token 或上次执行游标。
 - `ctx.notify({ title, body, level })`：通过宿主配置的通知渠道发送提醒（需声明 `permissions.notify: true`）。
+- `ctx.captcha.solve(options)`：向桌面端、网页端或手机端弹出受控交互式人机验证窗口并等待用户完成（需声明 `permissions.captcha: true` 且用户未关闭）。支持 `engine: "aliyun"`（`protocol: "v2" | "v3"`、`prefix`、`sceneId`、`region`）、`engine: "geetest"`（`gt`、`challenge`、`success`、`new_captcha`）与 `engine: "alicom4"`（`captchaId`），返回对应验证凭据对象。
 - `ctx.crypto.{sha256, hmacSha256, md5, randomBytes, base64Encode, base64Decode}`：常用哈希与编码工具。
 - `ctx.sleep(ms)`：异步等待。
 - `ctx.log(msg)`：输出执行日志，便于在任务运行记录中排查。
@@ -236,6 +237,12 @@ node scripts/pack.mjs my-checkin
 ---
 
 ## 7. 协议与分发变更记录
+
+### 2026-12（3.6.6 之后）：新增交互式人机验证权限（`permissions.captcha` 与 `ctx.captcha.solve`）
+
+- **变更内容**：定时任务插件头部 `permissions` 新增可选布尔字段 `"captcha": true`（默认 `false`），并在沙箱新增 `await ctx.captcha.solve(options)` 接口，支持在 `onAction` 或 `onSchedule` 中按需唤起阿里云（V2/V3）、极验或 Alicom4 人机验证弹窗。未声明时默认禁用；声明并安装后用户可随时在插件卡片的权限开关中关闭，运行超时或取消时安全返回错误。
+- **生效版本**：主程序 `3.6.6` 之后的发布版本。
+- **兼容性与迁移**：既有未声明 `permissions.captcha` 的定时任务脚本 **100% 向后兼容**，无需改动；调用 `ctx.captcha.solve` 的新版脚本在 `<= 3.6.6` 的旧版主程序上会因缺少 `ctx.captcha` 报错，使用前请先升级主程序。
 
 ### 2026-12（3.6.2-beta.2 之后）：开放定时任务插件三方收录与自定义源
 
