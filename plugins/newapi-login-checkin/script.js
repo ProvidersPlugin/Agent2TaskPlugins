@@ -2,7 +2,7 @@
 {
   "id": "agent2api-task-newapi-login-checkin",
   "name": "New API 登录保活与签到",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "面向 New API / One API 类站点，支持退出重登领每日额度、自动兼容多路径签到、加密保存账号密码，并在每次运行后核对余额变化。",
   "defaultCron": "0 9 * * *",
   "defaultTimezone": "Asia/Shanghai",
@@ -21,11 +21,24 @@
       "description": "填写站点根地址，不要包含 /api 路径"
     },
     {
+      "key": "authType",
+      "label": "认证方式",
+      "type": "segmented",
+      "defaultValue": "password",
+      "description": "开启 Turnstile 人机验证或仅支持第三方 OAuth 登录的站点，请选择「访问令牌」或「浏览器 Cookie」",
+      "options": [
+        { "value": "password", "label": "账号密码" },
+        { "value": "token", "label": "访问令牌" },
+        { "value": "cookie", "label": "浏览器 Cookie" }
+      ]
+    },
+    {
       "key": "username",
       "label": "登录账号",
       "type": "text",
       "required": true,
-      "placeholder": "用户名或邮箱"
+      "placeholder": "用户名或邮箱",
+      "when": { "key": "authType", "equals": "password" }
     },
     {
       "key": "password",
@@ -33,7 +46,46 @@
       "type": "password",
       "required": true,
       "secret": true,
-      "placeholder": "密码将自动加密保存"
+      "placeholder": "密码将自动加密保存",
+      "when": { "key": "authType", "equals": "password" }
+    },
+    {
+      "key": "accessToken",
+      "label": "系统访问令牌",
+      "type": "password",
+      "required": true,
+      "secret": true,
+      "placeholder": "在站点「个人设置 → 系统访问令牌」中生成，将加密保存",
+      "description": "无需登录且长期有效；若少数站点签到接口不支持令牌认证，请改用「浏览器 Cookie」",
+      "when": { "key": "authType", "equals": "token" }
+    },
+    {
+      "key": "userId",
+      "label": "用户 ID",
+      "type": "text",
+      "required": true,
+      "placeholder": "在站点「个人设置」中查看的数字 ID",
+      "description": "将作为 New-Api-User 请求头发送",
+      "when": { "key": "authType", "equals": "token" }
+    },
+    {
+      "key": "cookie",
+      "label": "浏览器 Cookie",
+      "type": "password",
+      "required": true,
+      "secret": true,
+      "placeholder": "在浏览器登录后，从开发者工具复制完整 Cookie（将加密保存）",
+      "description": "适合开启 Turnstile 或仅支持 OAuth 登录的站点，插件会自动保存站点刷新的会话 Cookie",
+      "when": { "key": "authType", "equals": "cookie" }
+    },
+    {
+      "key": "cookieUserId",
+      "label": "用户 ID（选填）",
+      "type": "text",
+      "required": false,
+      "placeholder": "留空将自动探测，部分站点需手动填写数字 ID",
+      "description": "部分站点请求需要携带 New-Api-User 请求头，自动探测失败时可在此补充",
+      "when": { "key": "authType", "equals": "cookie" }
     },
     {
       "key": "mode",
@@ -271,11 +323,25 @@ function shortNow() {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function getAuthType(ctx) {
+  const raw = String((ctx && ctx.form && ctx.form.authType) || 'password').trim().toLowerCase();
+  if (raw === 'token' || raw === 'cookie') return raw;
+  return 'password';
+}
+
+function normalizeRawCookie(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^cookie\s*:\s*/i, '')
+    .replace(/[\r\n]+/g, ' ')
+    .trim();
+}
+
 async function readSession(ctx, baseUrl) {
   const raw = await ctx.storage.get(SESSION_KEY);
   if (!raw) return null;
   const parsed = parseJsonSafe(raw);
-  if (!parsed || !parsed.cookie || !parsed.userId) return null;
+  if (!parsed || !parsed.cookie) return null;
   if (parsed.baseUrl && parsed.baseUrl !== baseUrl) return null;
   return parsed;
 }
@@ -293,14 +359,22 @@ function buildSiteHeaders(baseUrl, refererPath) {
 }
 
 function buildAuthHeaders(baseUrl, session, refererPath) {
-  return {
+  const headers = {
     ...buildSiteHeaders(baseUrl, refererPath),
-    Cookie: session.cookie,
-    'New-Api-User': String(session.userId),
   };
+  if (session.authType === 'token') {
+    headers.Authorization = `Bearer ${session.accessToken}`;
+  } else if (session.cookie) {
+    headers.Cookie = session.cookie;
+  }
+  if (session.userId) {
+    headers['New-Api-User'] = String(session.userId);
+  }
+  return headers;
 }
 
 async function syncResponseCookies(ctx, session, response) {
+  if (session.authType === 'token') return session;
   const updated = applySetCookies(session.cookie, response);
   if (updated.changed && updated.cookie) {
     const nextSession = { ...session, cookie: updated.cookie, updatedAt: Date.now() };
@@ -311,6 +385,11 @@ async function syncResponseCookies(ctx, session, response) {
 }
 
 async function performLogout(ctx, existingSession) {
+  const authType = getAuthType(ctx);
+  if (authType !== 'password') {
+    await ctx.storage.delete(SESSION_KEY);
+    return;
+  }
   const baseUrl = normalizeBaseUrl(ctx.form.baseUrl);
   const session = existingSession !== undefined ? existingSession : await readSession(ctx, baseUrl);
   const logoutPath = String(ctx.form.logoutPath || DEFAULT_LOGOUT_PATH).trim();
@@ -458,14 +537,100 @@ async function performLogoutAndLogin(ctx, existingSession, existingBeforeQuota) 
 
 async function ensureValidSession(ctx, forceRelogin) {
   const baseUrl = normalizeBaseUrl(ctx.form.baseUrl);
-  const cached = await readSession(ctx, baseUrl);
+  const authType = getAuthType(ctx);
 
-  if (forceRelogin) {
-    return await performLogoutAndLogin(ctx, cached, null);
+  if (authType === 'token') {
+    const accessToken = String(ctx.form.accessToken || '').trim();
+    const userId = String(ctx.form.userId || '').trim();
+    if (!accessToken) throw new Error('请先填写系统访问令牌');
+    if (!userId) throw new Error('请先填写用户 ID');
+    const tokenSession = {
+      authType: 'token',
+      baseUrl,
+      accessToken,
+      userId,
+      username: `ID ${userId}`,
+      updatedAt: Date.now(),
+    };
+    const check = await fetchSelfProfile(ctx, tokenSession);
+    if (!check.ok) {
+      throw new Error(`访问令牌验证失败（${check.message}），请检查系统访问令牌与用户 ID 是否正确`);
+    }
+    const user = check.user;
+    const resolvedSession = {
+      ...tokenSession,
+      userId: user.id ? String(user.id) : userId,
+      username: String(user.username || user.display_name || tokenSession.username),
+    };
+    const currentQuota = readQuotaNumber(user);
+    ctx.log('访问令牌验证有效，用户 ID:', resolvedSession.userId, '用户名:', resolvedSession.username);
+    return {
+      session: resolvedSession,
+      user,
+      beforeQuota: currentQuota,
+      afterQuota: currentQuota,
+      relogged: false,
+    };
   }
 
-  if (cached) {
-    const check = await fetchSelfProfile(ctx, cached);
+  if (authType === 'cookie') {
+    const rawCookie = normalizeRawCookie(ctx.form.cookie);
+    if (!rawCookie || !rawCookie.includes('=')) {
+      throw new Error('请先填写有效的浏览器 Cookie');
+    }
+    const configuredUserId = String(ctx.form.cookieUserId || '').trim();
+    const cached = await readSession(ctx, baseUrl);
+    const useCached = Boolean(
+      cached &&
+      cached.authType === 'cookie' &&
+      cached.sourceCookie === rawCookie &&
+      cached.cookie
+    );
+    const cookieSession = {
+      authType: 'cookie',
+      baseUrl,
+      cookie: useCached ? cached.cookie : rawCookie,
+      sourceCookie: rawCookie,
+      userId: configuredUserId || (useCached && cached.userId ? String(cached.userId) : ''),
+      username: (useCached && cached.username) || '',
+      updatedAt: Date.now(),
+    };
+    const check = await fetchSelfProfile(ctx, cookieSession);
+    if (!check.ok) {
+      throw new Error(`浏览器 Cookie 已失效或无权访问（${check.message}），请在浏览器重新登录后更新 Cookie`);
+    }
+    const user = check.user;
+    const resolvedSession = {
+      ...check.session,
+      authType: 'cookie',
+      sourceCookie: rawCookie,
+      userId: user.id ? String(user.id) : cookieSession.userId,
+      username: String(user.username || user.display_name || (user.id ? `ID ${user.id}` : '当前用户')),
+      updatedAt: Date.now(),
+    };
+    await saveSession(ctx, resolvedSession);
+    const currentQuota = readQuotaNumber(user);
+    ctx.log('浏览器 Cookie 验证有效，用户 ID:', resolvedSession.userId || '未知', '用户名:', resolvedSession.username);
+    return {
+      session: resolvedSession,
+      user,
+      beforeQuota: currentQuota,
+      afterQuota: currentQuota,
+      relogged: false,
+    };
+  }
+
+  const cached = await readSession(ctx, baseUrl);
+  const passwordCached = cached && (!cached.authType || cached.authType === 'password') && cached.userId
+    ? cached
+    : null;
+
+  if (forceRelogin) {
+    return await performLogoutAndLogin(ctx, passwordCached, null);
+  }
+
+  if (passwordCached) {
+    const check = await fetchSelfProfile(ctx, passwordCached);
     if (check.ok) {
       const currentQuota = readQuotaNumber(check.user);
       ctx.log('复用缓存会话有效，用户 ID:', check.session.userId);
@@ -582,10 +747,20 @@ function buildReloginFlowResult(session, user, beforeQuota, afterQuota, quotaUni
 
 async function runCheckinOrReloginFlow(ctx, forceRelogin) {
   const quotaUnit = ctx.form.quotaPerUnit || 500000;
-  let { session, user, beforeQuota, relogged } = await ensureValidSession(ctx, forceRelogin);
+  const authType = getAuthType(ctx);
+  let { session, user, beforeQuota, relogged } = await ensureValidSession(
+    ctx,
+    authType === 'password' ? forceRelogin : false
+  );
 
   let result = await executeCheckin(ctx, session);
   if (result.unauthorized) {
+    if (authType === 'token') {
+      throw new Error(`该站点签到接口不支持访问令牌认证或令牌已失效（${result.message}），请改用「浏览器 Cookie」认证`);
+    }
+    if (authType === 'cookie') {
+      throw new Error(`浏览器 Cookie 已失效（${result.message}），请在浏览器重新登录后更新 Cookie`);
+    }
     ctx.log('签到接口提示登录态失效，准备退出并重新登录后重试');
     const refreshed = await performLogoutAndLogin(ctx, session, beforeQuota);
     session = refreshed.session;
@@ -596,6 +771,9 @@ async function runCheckinOrReloginFlow(ctx, forceRelogin) {
   if (result.session) session = result.session;
 
   if (!result.supported) {
+    if (authType !== 'password') {
+      throw new Error('未检测到该站点的独立签到接口；访问令牌与 Cookie 模式无法执行退出重登，请检查高级设置中的签到接口路径或切换为「仅保活」模式');
+    }
     if (!relogged) {
       ctx.log('该站点未开放独立签到接口，自动改走「退出并重新登录」以触发登录奖励');
       const relogResult = await performLogoutAndLogin(ctx, session, beforeQuota);
@@ -639,6 +817,10 @@ async function runCheckinOrReloginFlow(ctx, forceRelogin) {
 }
 
 async function runDailyReloginFlow(ctx) {
+  const authType = getAuthType(ctx);
+  if (authType !== 'password') {
+    throw new Error('访问令牌与浏览器 Cookie 模式不支持「退出重登」，请将定时执行模式切换为「自动签到」或「仅保活」');
+  }
   const quotaUnit = ctx.form.quotaPerUnit || 500000;
   const relogResult = await performLogoutAndLogin(ctx);
   return buildReloginFlowResult(
@@ -666,11 +848,14 @@ export async function onAction(action, ctx) {
   const quotaUnit = ctx.form.quotaPerUnit || 500000;
 
   if (action === 'clear_session') {
+    const authType = getAuthType(ctx);
     await performLogout(ctx);
-    ctx.log('已退出并清空缓存登录态');
+    ctx.log(authType === 'password' ? '已退出并清空缓存登录态' : '已清除本地会话缓存');
     return {
       level: 'info',
-      message: '已退出并清除缓存的会话 Cookie 与用户 ID',
+      message: authType === 'password'
+        ? '已退出并清除缓存的会话 Cookie 与用户 ID'
+        : '已清除本地缓存（不会注销远端访问令牌或浏览器登录态）',
       status: {
         account: '未登录',
         quota: '—',
@@ -680,6 +865,21 @@ export async function onAction(action, ctx) {
   }
 
   if (action === 'test_login') {
+    const authType = getAuthType(ctx);
+    if (authType !== 'password') {
+      const { session, user } = await ensureValidSession(ctx, false);
+      const quotaText = formatQuota(user && user.quota, quotaUnit);
+      const authLabel = authType === 'token' ? '访问令牌' : '浏览器 Cookie';
+      return {
+        level: 'success',
+        message: `${authLabel}验证通过！用户 ${session.username}（ID: ${session.userId || '未知'}），剩余额度 ${quotaText}`,
+        status: {
+          account: `已认证 · ID ${session.userId || '未知'}`,
+          quota: quotaText,
+          lastResult: `${authLabel}有效 · ${shortNow()}`,
+        },
+      };
+    }
     const flow = await runDailyReloginFlow(ctx);
     const quotaText = formatQuota(flow.user && flow.user.quota, quotaUnit);
     const deltaPart = flow.deltaInfo.label ? `，${flow.deltaInfo.label}` : '';
