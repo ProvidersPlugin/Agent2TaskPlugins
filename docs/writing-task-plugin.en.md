@@ -143,6 +143,12 @@ You can also distribute scheduled task plugins independently without submitting 
 
 ## 7. Protocol & Distribution Changelog
 
+### `3.7.7` / Later Releases — Optional `min_app_version` / `minAppVersion` & Release-Level Compatibility Metadata
+
+- **What changed**: Added optional `min_app_version` / `minAppVersion` (valid semver string) to `pack.json` and the `/* @agent2api-task-plugin ... */` script header metadata. Admin feeds, website `/api/plugins/catalog`, and `community-plugins.json` expose release-level `abi`, `requires`, and `minAppVersion` (including automatic `3.6.7` minimum derivation when `permissions.captcha: true`) for client pre-download gating and auto-update skipping. When maintaining companion WASM packages, **never add unsupported top-level fields to `wasm.json`** (older hosts fail strict manifest validation).
+- **Effective from**: Client pre-download gating and auto-update skipping take effect in Agent2API `3.7.7` and later releases (admin catalog feeds support it immediately).
+- **Compatibility & migration**: 100% backward-compatible with existing task scripts (all new fields are optional; existing scripts need no changes and older clients ignore new catalog fields).
+
 ### After `3.6.6` — Interactive CAPTCHA Channel (`permissions.captcha` & `ctx.captcha.solve`)
 
 - **What changed**: Added optional `"captcha": true` under header `permissions` (default `false`) and `await ctx.captcha.solve(options)` in the QuickJS-NG sandbox, allowing scripts to prompt users on desktop, web, or mobile to solve Aliyun (V2/V3), Geetest, or Alicom4 CAPTCHAs. Disabled unless declared; users can toggle the permission on/off per plugin at any time.

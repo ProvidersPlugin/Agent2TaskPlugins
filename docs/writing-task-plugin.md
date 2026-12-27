@@ -238,6 +238,12 @@ node scripts/pack.mjs my-checkin
 
 ## 7. 协议与分发变更记录
 
+### 2026-12（3.7.7 / 后续版本）：`pack.json` 与脚本头部支持可选 `min_app_version` / `minAppVersion` 与版本级兼容元数据
+
+- **变更内容**：`pack.json` 及 `script.js` / `plugin.js` 的 `/* @agent2api-task-plugin ... */` 头部元数据新增可选 `min_app_version` / `minAppVersion` 字段（合法 semver 字符串）；管理后台、官网 `/api/plugins/catalog` 及社区目录（`community-plugins.json`）在版本级输出 `abi`、`requires`、`minAppVersion`（含 `permissions.captcha: true` 自动推导最低 `3.6.7`），供客户端下载前预检拦截与跳过自动更新。如同时打包 WASM 相关清单，**严禁在 `wasm.json` 中新增未支持的顶层字段**（旧主程序严格校验会报「Wasm 权限清单格式无效」）。
+- **生效版本**：主程序 `3.7.7` 及后续版本生效客户端预检拦截与跳过自动更新（管理后台目录即刻兼容）。
+- **兼容性与迁移**：对既有定时任务脚本 **100% 向后兼容**（所有新增字段均为可选，旧脚本无需修改，旧客户端自动忽略目录新字段）。
+
 ### 2026-12（3.6.6 之后）：新增交互式人机验证权限（`permissions.captcha` 与 `ctx.captcha.solve`）
 
 - **变更内容**：定时任务插件头部 `permissions` 新增可选布尔字段 `"captcha": true`（默认 `false`），并在沙箱新增 `await ctx.captcha.solve(options)` 接口，支持在 `onAction` 或 `onSchedule` 中按需唤起阿里云（V2/V3）、极验或 Alicom4 人机验证弹窗。未声明时默认禁用；声明并安装后用户可随时在插件卡片的权限开关中关闭，运行超时或取消时安全返回错误。
