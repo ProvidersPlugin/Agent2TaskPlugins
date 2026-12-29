@@ -2,6 +2,9 @@
 
 **English** · [简体中文](./README.zh-CN.md) · [Writing a Task Plugin](./docs/writing-task-plugin.en.md)
 
+> [!NOTE]
+> Issues are disabled and pull requests are restricted to collaborators in this repository. Please submit bug reports, plugin issues, and feature requests in the main repository: [aimod-cc/Agent2API Issues](https://github.com/aimod-cc/Agent2API/issues).
+
 Open-source **Scheduled Task Plugins** for [Agent2API](https://github.com/aimod-cc/Agent2API).
 
 Every plugin in this repository is a sandboxed single-file JavaScript plugin (`/* @agent2api-task-plugin ... */`). Agent2API automatically renders the declared form inputs, encrypted password fields, custom action buttons, and status summaries natively across desktop, web, and mobile clients.
