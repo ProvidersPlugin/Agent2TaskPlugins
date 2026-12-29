@@ -25,8 +25,8 @@ description: Agent2TaskPlugins（ProvidersPlugin/Agent2TaskPlugins）官方定�
 
 ## 2. 分支与版本号红线
 
-1. **目标分支（base）一律选 `beta`**：
-   - 所有 PR 必须基于最新 `beta` 切出并将 base 指向 **`beta`**，禁止向 `main` 提交 PR。
+1. **目标分支（base）一律选 `main`**：
+   - 本仓库采用单主干模式（`beta` 分支已停用），所有 PR 必须基于最新 `main` 切出并将 base 指向 **`main`**。
 2. **禁止擅自修改版本号与提交打包产物**：
    - 修复已有插件时不要擅自递增版本号（发版时由维护者统一维护）；
    - 不得提交 `dist/` 打包产物、私钥或修改 `.github/workflows/`。
@@ -67,7 +67,7 @@ description: Agent2TaskPlugins（ProvidersPlugin/Agent2TaskPlugins）官方定�
 
 ## 6. 提交前最终核对清单
 
-- [ ] PR 目标分支（base）为 `beta`（非 `main`）
+- [ ] PR 目标分支（base）为 `main`
 - [ ] 新增官方插件已提前在主程序 Issues 讨论确认
 - [ ] 只修改了目标插件，未顺手改动无关插件，未提交 `dist/`，未擅自修改版本号
 - [ ] 严守沙箱与凭据加密规范，无硬编码凭据与无关外连
