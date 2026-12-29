@@ -12,7 +12,7 @@
 
 - **内置 QuickJS-NG 沙箱**：无需 Node.js、Python 或任何外部解释器，跨平台直接运行。
 - **严格隔离**：无文件系统、无子进程、无环境变量、无任意 TCP/UDP 套接字。单次执行内存上限 **32 MB**、栈上限 **512 KB**、超时 **1–300 秒**。
-- **网络与通知授权**：仅允许访问头部声明的 `permissions.domains` 域名（可声明 `["*"]` 以支持用户自填网址，仍受宿主安全检查），仅在 `permissions.notify: true` 时可发送通知。
+- **网络、通知与人机验证授权**：仅允许访问头部声明的 `permissions.domains` 域名（可声明 `["*"]` 以支持用户自填网址，仍受宿主安全检查）；仅在 `permissions.notify: true` 时可发送通知；仅在声明 `permissions.captcha: true` 且用户未在插件卡片关闭时可唤起交互式人机验证弹窗。
 - **零前端开发**：在文件头 JSON 注释中声明表单字段、按钮和状态指标，Agent2API 在桌面端、网页端和移动端自动渲染原生表单；标有 `secret: true` 的字段使用 AES-256-GCM 加密存储，不会明文回传前端。
 - **文件体积上限**：单文件 `script.js` ≤ **256 KB**，图标 ≤ **512 KB**，打包后的 `.zip` ≤ **2 MB**。
 
@@ -178,6 +178,7 @@ export async function onSchedule(ctx) {
 - `ctx.http.request({ method, url, headers, body, timeoutMs, followRedirects })`：返回 `{ status, headers, setCookies, body }`。
 - `ctx.storage.{get, set, delete, keys}()`：任务专属加密 KV 存储，用于保存会话 Cookie、Token 或上次执行游标。
 - `ctx.notify({ title, body, level })`：通过宿主配置的通知渠道发送提醒（需声明 `permissions.notify: true`）。
+- `ctx.captcha.solve(options)`：向桌面端、网页端或手机端弹出受控交互式人机验证窗口并等待用户完成（需声明 `permissions.captcha: true` 且用户未关闭）。支持 10 款引擎：`aliyun`（`protocol: "v2" | "v3"`、`prefix`、`sceneId`、`region`）、`geetest`（`gt`、`challenge`、`success`、`new_captcha`）、`alicom4`（`captchaId`）、`tcaptcha`（`appId`、可选 `aidEncrypted` / `region: "cn" | "global"`）、`geetest4`（`captchaId`、可选 `riskType`）、`yidun`（`captchaId`、可选 `mode`）、`dingxiang`（`appId`、可选 `style`）、`turnstile`（`siteKey`、可选 `action` / `cData`）、`recaptcha`（`siteKey`、可选 `mirror: "recaptcha.net" | "google"` / `size`）与 `hcaptcha`（`siteKey`、可选 `size`），返回对应验证凭据对象。
 - `ctx.crypto.{sha256, hmacSha256, md5, randomBytes, base64Encode, base64Decode}`：常用哈希与编码工具。
 - `ctx.sleep(ms)`：异步等待。
 - `ctx.log(msg)`：输出执行日志，便于在任务运行记录中排查。
@@ -236,6 +237,24 @@ node scripts/pack.mjs my-checkin
 ---
 
 ## 7. 协议与分发变更记录
+
+### 2026-12（3.7.7 之后）：`ctx.captcha.solve` 新增 7 款高频人机验证引擎
+
+- **变更内容**：`await ctx.captcha.solve(options)` 在既有阿里云 V2/V3、极验三代与阿里号码认证基础上，新增 `tcaptcha`（腾讯验证码国内/国际版）、`geetest4`（极验四代）、`yidun`（网易易盾）、`dingxiang`（顶象）、`turnstile`（Cloudflare Turnstile）、`recaptcha`（Google reCAPTCHA v2）与 `hcaptcha`（hCaptcha）共 7 款高频人机验证引擎（累计 10 款），桌面端、网页端、手机端同步支持，来源敏感引擎走主程序独立受控承载页（`/api/plugin-captcha/frame/{engine}`）。
+- **生效版本**：主程序 `3.7.7` 之后的发布版本及内置「Agent2API 插件制作」Skill（`1.0.16`）。
+- **兼容性与迁移**：对既有定时任务脚本与 `.zip` 包 **100% 向后兼容**；调用上述 7 款新引擎的脚本需先升级主程序，建议在脚本头部标注对应 `minAppVersion`。
+
+### 2026-12（3.7.7 / 后续版本）：`pack.json` 与脚本头部支持可选 `min_app_version` / `minAppVersion` 与版本级兼容元数据
+
+- **变更内容**：`pack.json` 及 `script.js` / `plugin.js` 的 `/* @agent2api-task-plugin ... */` 头部元数据新增可选 `min_app_version` / `minAppVersion` 字段（合法 semver 字符串）；管理后台、官网 `/api/plugins/catalog` 及社区目录（`community-plugins.json`）在版本级输出 `abi`、`requires`、`minAppVersion`（含 `permissions.captcha: true` 自动推导最低 `3.6.7`），供客户端下载前预检拦截与跳过自动更新。如同时打包 WASM 相关清单，**严禁在 `wasm.json` 中新增未支持的顶层字段**（旧主程序严格校验会报「Wasm 权限清单格式无效」）。
+- **生效版本**：主程序 `3.7.7` 及后续版本生效客户端预检拦截与跳过自动更新（管理后台目录即刻兼容）。
+- **兼容性与迁移**：对既有定时任务脚本 **100% 向后兼容**（所有新增字段均为可选，旧脚本无需修改，旧客户端自动忽略目录新字段）。
+
+### 2026-12（3.6.6 之后）：新增交互式人机验证权限（`permissions.captcha` 与 `ctx.captcha.solve`）
+
+- **变更内容**：定时任务插件头部 `permissions` 新增可选布尔字段 `"captcha": true`（默认 `false`），并在沙箱新增 `await ctx.captcha.solve(options)` 接口，支持在 `onAction` 或 `onSchedule` 中按需唤起阿里云（V2/V3）、极验或 Alicom4 人机验证弹窗。未声明时默认禁用；声明并安装后用户可随时在插件卡片的权限开关中关闭，运行超时或取消时安全返回错误。
+- **生效版本**：主程序 `3.6.6` 之后的发布版本。
+- **兼容性与迁移**：既有未声明 `permissions.captcha` 的定时任务脚本 **100% 向后兼容**，无需改动；调用 `ctx.captcha.solve` 的新版脚本在 `<= 3.6.6` 的旧版主程序上会因缺少 `ctx.captcha` 报错，使用前请先升级主程序。
 
 ### 2026-12（3.6.2-beta.2 之后）：开放定时任务插件三方收录与自定义源
 
