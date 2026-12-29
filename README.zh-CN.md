@@ -2,6 +2,9 @@
 
 [English](./README.md) · **简体中文** · [开发定时任务插件](./docs/writing-task-plugin.md)
 
+> [!NOTE]
+> 本仓库已关闭 Issues，所有 Bug 反馈、插件异常与方案讨论请统一前往主程序仓库提交：[aimod-cc/Agent2API Issues](https://github.com/aimod-cc/Agent2API/issues)。欢迎按规范提交 PR，动手前请先阅读 [提 PR 指南](./.agents/skills/pr-guide/SKILL.md)（目标分支选 `beta`）。
+
 [Agent2API](https://github.com/aimod-cc/Agent2API) 的开源 **定时任务类插件** 仓库。
 
 本仓库中的每个插件均为内置沙箱轻量脚本插件（单文件 `.js`），通过头部声明定义表单输入框、加密密码字段、操作按钮和状态指标，由 Agent2API 在桌面端、网页端和移动端自动渲染统一界面，无需在脚本代码里硬编码账号密码。
