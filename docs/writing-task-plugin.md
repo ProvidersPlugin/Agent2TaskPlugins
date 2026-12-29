@@ -178,7 +178,7 @@ export async function onSchedule(ctx) {
 - `ctx.http.request({ method, url, headers, body, timeoutMs, followRedirects })`：返回 `{ status, headers, setCookies, body }`。
 - `ctx.storage.{get, set, delete, keys}()`：任务专属加密 KV 存储，用于保存会话 Cookie、Token 或上次执行游标。
 - `ctx.notify({ title, body, level })`：通过宿主配置的通知渠道发送提醒（需声明 `permissions.notify: true`）。
-- `ctx.captcha.solve(options)`：向桌面端、网页端或手机端弹出受控交互式人机验证窗口并等待用户完成（需声明 `permissions.captcha: true` 且用户未关闭）。支持 `engine: "aliyun"`（`protocol: "v2" | "v3"`、`prefix`、`sceneId`、`region`）、`engine: "geetest"`（`gt`、`challenge`、`success`、`new_captcha`）与 `engine: "alicom4"`（`captchaId`），返回对应验证凭据对象。
+- `ctx.captcha.solve(options)`：向桌面端、网页端或手机端弹出受控交互式人机验证窗口并等待用户完成（需声明 `permissions.captcha: true` 且用户未关闭）。支持 10 款引擎：`aliyun`（`protocol: "v2" | "v3"`、`prefix`、`sceneId`、`region`）、`geetest`（`gt`、`challenge`、`success`、`new_captcha`）、`alicom4`（`captchaId`）、`tcaptcha`（`appId`、可选 `aidEncrypted` / `region: "cn" | "global"`）、`geetest4`（`captchaId`、可选 `riskType`）、`yidun`（`captchaId`、可选 `mode`）、`dingxiang`（`appId`、可选 `style`）、`turnstile`（`siteKey`、可选 `action` / `cData`）、`recaptcha`（`siteKey`、可选 `mirror: "recaptcha.net" | "google"` / `size`）与 `hcaptcha`（`siteKey`、可选 `size`），返回对应验证凭据对象。
 - `ctx.crypto.{sha256, hmacSha256, md5, randomBytes, base64Encode, base64Decode}`：常用哈希与编码工具。
 - `ctx.sleep(ms)`：异步等待。
 - `ctx.log(msg)`：输出执行日志，便于在任务运行记录中排查。
@@ -237,6 +237,12 @@ node scripts/pack.mjs my-checkin
 ---
 
 ## 7. 协议与分发变更记录
+
+### 2026-12（3.7.7 之后）：`ctx.captcha.solve` 新增 7 款高频人机验证引擎
+
+- **变更内容**：`await ctx.captcha.solve(options)` 在既有阿里云 V2/V3、极验三代与阿里号码认证基础上，新增 `tcaptcha`（腾讯验证码国内/国际版）、`geetest4`（极验四代）、`yidun`（网易易盾）、`dingxiang`（顶象）、`turnstile`（Cloudflare Turnstile）、`recaptcha`（Google reCAPTCHA v2）与 `hcaptcha`（hCaptcha）共 7 款高频人机验证引擎（累计 10 款），桌面端、网页端、手机端同步支持，来源敏感引擎走主程序独立受控承载页（`/api/plugin-captcha/frame/{engine}`）。
+- **生效版本**：主程序 `3.7.7` 之后的发布版本及内置「Agent2API 插件制作」Skill（`1.0.16`）。
+- **兼容性与迁移**：对既有定时任务脚本与 `.zip` 包 **100% 向后兼容**；调用上述 7 款新引擎的脚本需先升级主程序，建议在脚本头部标注对应 `minAppVersion`。
 
 ### 2026-12（3.7.7 / 后续版本）：`pack.json` 与脚本头部支持可选 `min_app_version` / `minAppVersion` 与版本级兼容元数据
 

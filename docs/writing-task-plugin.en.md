@@ -143,6 +143,12 @@ You can also distribute scheduled task plugins independently without submitting 
 
 ## 7. Protocol & Distribution Changelog
 
+### After `3.7.7` — 7 New Interactive CAPTCHA Engines in `ctx.captcha.solve`
+
+- **What changed**: Expanded `await ctx.captcha.solve(options)` from 3 engines to 10 engines across desktop, web, and mobile by adding `tcaptcha` (Tencent TCaptcha CN/Global), `geetest4` (GeeTest v4), `yidun` (NetEase YiDun), `dingxiang` (DingXiang), `turnstile` (Cloudflare Turnstile), `recaptcha` (Google reCAPTCHA v2), and `hcaptcha` (hCaptcha), backed by host-served isolated pages (`/api/plugin-captcha/frame/{engine}`) for origin-sensitive widgets.
+- **Effective from**: First Agent2API host release after `3.7.7` (built-in Skill `1.0.16`).
+- **Compatibility & migration**: 100% backward-compatible with all existing task scripts and `.zip` packages. Scripts invoking any of the 7 new engines require upgrading the Agent2API host past `3.7.7` (declare `minAppVersion` accordingly).
+
 ### `3.7.7` / Later Releases — Optional `min_app_version` / `minAppVersion` & Release-Level Compatibility Metadata
 
 - **What changed**: Added optional `min_app_version` / `minAppVersion` (valid semver string) to `pack.json` and the `/* @agent2api-task-plugin ... */` script header metadata. Admin feeds, website `/api/plugins/catalog`, and `community-plugins.json` expose release-level `abi`, `requires`, and `minAppVersion` (including automatic `3.6.7` minimum derivation when `permissions.captcha: true`) for client pre-download gating and auto-update skipping. When maintaining companion WASM packages, **never add unsupported top-level fields to `wasm.json`** (older hosts fail strict manifest validation).
