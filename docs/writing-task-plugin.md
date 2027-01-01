@@ -238,6 +238,12 @@ node scripts/pack.mjs my-checkin
 
 ## 7. 协议与分发变更记录
 
+### 2027-01（3.8.0）：支持可选白名单创作者赞助入口（`funding`）
+
+- **变更内容**：`pack.json` 与 `@agent2api-task-plugin` 头部均新增可选 `funding` 字段（支持单个 URL、`{ "url", "label"? }` 或最多 3 条数组，仅放行 GitHub Sponsors、爱发电、Ko-fi、Buy Me a Coffee、Open Collective、Patreon、Liberapay、Polar 白名单；社区巡检未声明时自动读取 `.github/FUNDING.yml`）。客户端仅在插件详情页底部展示「支持作者」入口，并受管理后台按插件/仓库隐藏开关约束。
+- **生效版本**：主程序 `3.8.0` 及内置「Agent2API 插件制作」Skill（`1.0.18`）。
+- **兼容性与迁移**：**100% 向后兼容既有脚本与 `.zip` 包**，旧主程序自动忽略 `funding`。
+
 ### 2026-12（3.7.7 之后）：`ctx.captcha.solve` 新增 7 款高频人机验证引擎
 
 - **变更内容**：`await ctx.captcha.solve(options)` 在既有阿里云 V2/V3、极验三代与阿里号码认证基础上，新增 `tcaptcha`（腾讯验证码国内/国际版）、`geetest4`（极验四代）、`yidun`（网易易盾）、`dingxiang`（顶象）、`turnstile`（Cloudflare Turnstile）、`recaptcha`（Google reCAPTCHA v2）与 `hcaptcha`（hCaptcha）共 7 款高频人机验证引擎（累计 10 款），桌面端、网页端、手机端同步支持，来源敏感引擎走主程序独立受控承载页（`/api/plugin-captcha/frame/{engine}`）。
